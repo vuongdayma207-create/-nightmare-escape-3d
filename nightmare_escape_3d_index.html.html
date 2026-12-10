@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Nightmare Escape 3D — Demo</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050608;color:#eee;font-family:Arial,sans-serif;touch-action:none}
+#game{position:fixed;inset:0}canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none}
+.panel{background:#080b0dcc;border:1px solid #ffffff25;border-radius:12px;padding:9px 12px;backdrop-filter:blur(5px);font-size:13px}
+#top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+#status{max-width:58%}#objective{position:absolute;top:75px;left:50%;transform:translateX(-50%);text-align:center;max-width:90%;font-size:13px}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;color:#fff9}
+#bottom{position:absolute;bottom:15px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:end}
+#stick{width:122px;height:122px;border-radius:50%;background:#ffffff12;border:1px solid #ffffff45;pointer-events:auto;position:relative}
+#nub{position:absolute;width:48px;height:48px;left:36px;top:36px;border-radius:50%;background:#ffffff55;border:1px solid #fff8}
+.controls{display:flex;gap:8px;pointer-events:auto;align-items:end}
+button{border:1px solid #ffffff55;background:#151a20e8;color:white;border-radius:10px;padding:11px 13px;font-weight:bold;font-size:13px}
+button:active{background:#59616b}
+#interact{min-width:82px;min-height:54px;background:#73312de8}
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(#030508d9,#030508f2);z-index:5;padding:18px}
+#card{width:min(520px,100%);background:#10151beF;border:1px solid #ffffff2b;border-radius:18px;padding:22px;box-shadow:0 20px 80px #000}
+h1{font-size:25px;margin:0 0 8px;color:#e7d9d0}p{color:#c5cbd1;line-height:1.45;font-size:14px}
+input{width:100%;padding:12px;border-radius:9px;border:1px solid #ffffff40;background:#070a0e;color:#fff;margin:6px 0 10px;font-size:16px}
+.row{display:flex;gap:8px}.row button{flex:1}.small{font-size:11px;color:#9ba5af}
+#toast{position:absolute;left:50%;bottom:155px;transform:translateX(-50%);background:#080b0ddd;padding:10px 14px;border-radius:10px;display:none;text-align:center;max-width:90%}
+#room{pointer-events:auto}#lookhint{position:absolute;bottom:145px;right:14px;font-size:11px;color:#ffffff99}
+@media(min-width:800px){#stick{display:none}#bottom{bottom:20px}button{font-size:14px}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud">
+ <div id="top"><div class="panel" id="status">❤️ 100　🔋 100　🔑 0/3<br>Người chơi: 1/10</div><div class="panel" id="room">Phòng: Offline</div></div>
+ <div class="panel" id="objective">Tìm 3 chìa khóa và mở cổng thoát hiểm.</div><div id="cross">+</div>
+ <div id="toast"></div><div id="lookhint">Kéo màn hình để xoay camera</div>
+ <div id="bottom"><div id="stick"><div id="nub"></div></div><div class="controls"><button id="run">CHẠY</button><button id="interact">TƯƠNG TÁC</button></div></div>
+</div>
+<div id="menu"><div id="card">
+<h1>NIGHTMARE ESCAPE 3D</h1><div class="small">BẢN DEMO • FPS • 3D MOBILE • 1–10 NGƯỜI (phòng online)</div>
+<p>Bạn mắc kẹt trong căn nhà bỏ hoang. Tìm 3 chìa khóa, tránh Người Gác và mở cổng thoát hiểm. Đừng gây tiếng động khi hắn ở gần.</p>
+<label class="small">Tên người chơi</label><input id="nick" maxlength="14" value="Survivor">
+<div class="row"><button id="offline">CHƠI OFFLINE</button><button id="host">TẠO PHÒNG ONLINE</button></div>
+<p class="small">Tham gia phòng: nhập mã phòng do chủ phòng chia sẻ.</p><input id="roomcode" placeholder="Mã phòng (Peer ID)">
+<button id="join" style="width:100%">THAM GIA PHÒNG</button>
+<p class="small">Lưu ý: Multiplayer dùng kết nối ngang hàng PeerJS qua Internet; cần mạng. Đây là prototype thử nghiệm, chưa có máy chủ chống gian lận hoặc hệ thống tài khoản.</p>
+</div></div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const $=id=>document.getElementById(id);
+let scene,camera,renderer,clock,player={x:0,y:1.65,z:7,hp:100,stamina:100,keys:0},yaw=0,pitch=0,move={x:0,y:0},running=false,started=false,monster,monsterPos=new THREE.Vector3(0,0,-7),doorOpen=false,peers=[],peer=null,hostMode=false,connections=[],remote={},myId='local',lastNet=0,toastTimer;
+const keysFound=[],colliders=[],remotes={};
+function say(t){$('toast').textContent=t;$('toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').style.display='none',2200)}
+function mat(color,rough=1,em=0){return new THREE.MeshStandardMaterial({color,roughness:rough,emissive:em})}
+function box(x,y,z,sx,sy,sz,m){let o=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),m);o.position.set(x,y,z);scene.add(o);return o}
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x05070a);scene.fog=new THREE.FogExp2(0x080b0f,.045);
+ camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.08,70);camera.position.set(player.x,player.y,player.z);
+ renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=false;renderer.outputColorSpace=THREE.SRGBColorSpace;$('game').appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0x9baec4,0x15100d,1.0));
+ const light=new THREE.PointLight(0xffd9a0,1.5,12);light.position.set(0,3,5);scene.add(light);
+ const floor=mat(0x292b2d),wall=mat(0x4a4a46),dark=mat(0x171a1c),wood=mat(0x49352a),metal=mat(0x3a4147,.45);
+ box(0,-.18,0,24,.35,24,floor);
+ // perimeter walls and corridors
+ box(-6.25,2,-12,11.5,4,.4,wall);box(6.25,2,-12,11.5,4,.4,wall);box(0,2,12,24,4,.4,wall);box(-12,2,0,.4,4,24,wall);box(12,2,0,.4,4,24,wall);
+ // interior partitions with door gaps
+ box(-5,2,-5,.35,4,13,wall);box(5,2,-5,.35,4,13,wall);
+ box(0,2,-2,9,.25,.35,wall);box(-8,2,4,7,.25,.35,wall);box(8,2,4,7,.25,.35,wall);
+ // rooms / furniture
+ for(let i=0;i<7;i++){let z=-9+i*2.7;box(-9,0.65,z,2.1,1.3,.8,wood);box(9,0.65,z,2.1,1.3,.8,wood)}
+ box(0,1,-10,3,2,1,dark);box(-8,1,-1,2,2,2,dark);box(8,1,-1,2,2,2,dark);
+ // exit gate
+ const gate=box(0,1.6,-11.72,3.4,3.2,.25,metal);gate.name='gate';window.gate=gate;
+ // key pedestals
+ const positions=[[-8,0,8],[8,0,8],[0,0,-7]];
+ positions.forEach((p,i)=>{box(p[0],.3,p[2],.7,.6,.7,wood);let k=new THREE.Mesh(new THREE.TorusGeometry(.22,.07,8,16),mat(0xffd34d,.35,0x553300));k.rotation.x=Math.PI/2;k.position.set(p[0],.85,p[2]);k.userData.key=i;scene.add(k);keysFound.push(k)});
+ // lamps
+ for(let x of [-8,0,8]){let l=new THREE.PointLight(0xffbd72,.7,8);l.position.set(x,3,-4);scene.add(l)}
+ // monster stylized creepy caretaker
+ monster=new THREE.Group();let body=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.9,4,8),mat(0x252323));body.position.y=1.05;monster.add(body);
+ let head=new THREE.Mesh(new THREE.SphereGeometry(.34,12,10),mat(0xaaa095));head.position.y=1.9;monster.add(head);
+ let eyeMat=mat(0xff1b0a,.2,0x8a0000);for(let x of [-.13,.13]){let e=new THREE.Mesh(new THREE.SphereGeometry(.055,8,8),eyeMat);e.position.set(x,1.94,-.29);monster.add(e)}
+ monster.position.copy(monsterPos);scene.add(monster);
+ // flashlight
+ const flash=new THREE.SpotLight(0xd9e7ff,2.2,18,Math.PI/7,.5,1.2);camera.add(flash);flash.position.set(0,0,0);flash.target.position.set(0,0,-1);camera.add(flash.target);scene.add(camera);
+ window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+ clock=new THREE.Clock();animate();
+}
+function updateHud(){ $('status').innerHTML=`❤️ ${Math.max(0,Math.round(player.hp))}　🔋 ${Math.round(player.stamina)}　🔑 ${player.keys}/3<br>Người chơi: ${1+Object.keys(remote).length}/10`; }
+function start(){if(started)return;started=true;$('menu').style.display='none';say('Tìm 3 chìa khóa. Hãy tránh xa Người Gác!');}
+function movePlayer(dt){
+ const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+ let dir=forward.multiplyScalar(-move.y).add(right.multiplyScalar(move.x));if(dir.length()>1)dir.normalize();
+ let sprint=running&&player.stamina>0&&dir.length()>.1;let speed=sprint?4.5:2.6;
+ if(sprint)player.stamina=Math.max(0,player.stamina-24*dt);else player.stamina=Math.min(100,player.stamina+13*dt);
+ let nx=player.x+dir.x*speed*dt,nz=player.z+dir.z*speed*dt;
+ nx=THREE.MathUtils.clamp(nx,-10.8,10.8);nz=THREE.MathUtils.clamp(nz,-10.8,10.8);
+ // basic collision with central furniture and partitions
+ const blocks=[[-5,-5, .55,6.4],[5,-5,.55,6.4],[0,-2,4.3,.35],[-8,-1,1.2,1.2],[8,-1,1.2,1.2],[0,-10,1.7,.7]];
+ for(const [bx,bz,rx,rz] of blocks){if(Math.abs(nx-bx)<rx+.3&&Math.abs(nz-bz)<rz+.3){nx=player.x;nz=player.z;break}}
+ player.x=nx;player.z=nz;
+}
+function interact(){
+ let nearest=null,dist=99;
+ for(let k of keysFound){if(k.visible){let d=Math.hypot(player.x-k.position.x,player.z-k.position.z);if(d<1.7){nearest=k;dist=d}}}
+ if(nearest){nearest.visible=false;player.keys++;say('Đã nhặt chìa khóa!');updateHud();return}
+ if(Math.hypot(player.x,player.z+11.5)<2.5){if(player.keys>=3){doorOpen=true;window.gate.visible=false;say('CỔNG ĐÃ MỞ! BẠN ĐÃ THOÁT!');$('objective').textContent='BẠN ĐÃ THOÁT KHỎI CĂN NHÀ!';}else say(`Cần thêm ${3-player.keys} chìa khóa.`);return}
+ say('Không có gì để tương tác ở gần đây.');
+}
+function monsterAI(dt){
+ let target=new THREE.Vector3(player.x,0,player.z),d=monster.position.distanceTo(target);
+ if(d<11){let v=target.clone().sub(monster.position);v.y=0;v.normalize();monster.position.addScaledVector(v,dt*(d<4?2.7:1.65));monster.lookAt(player.x,1,player.z)}
+ else {let t=clock.elapsedTime;monster.position.x=Math.sin(t*.28)*2;monster.position.z=-7+Math.cos(t*.2)*1.5}
+ monster.position.x=THREE.MathUtils.clamp(monster.position.x,-10,10);monster.position.z=THREE.MathUtils.clamp(monster.position.z,-10,10);
+ if(d<1.15&&player.hp>0){player.hp-=28*dt;if(player.hp<=0){player.hp=0;$('objective').textContent='BẠN ĐÃ BỊ BẮT! Nhấn tải lại để chơi lại.';say('NGƯỜI GÁC ĐÃ BẮT ĐƯỢC BẠN!')}}
+}
+function animate(){requestAnimationFrame(animate);if(!started){renderer.render(scene,camera);return}let dt=Math.min(clock.getDelta(),.04);movePlayer(dt);
+ if(hostMode||!peer)monsterAI(dt);
+ camera.position.set(player.x,player.y,player.z);camera.rotation.order='YXZ';camera.rotation.y=yaw;camera.rotation.x=pitch;
+ // key shimmer
+ keysFound.forEach(k=>{if(k.visible){k.rotation.y+=dt*1.5;k.position.y=.85+Math.sin(clock.elapsedTime*2+k.userData.key)*.08}});
+ // multiplayer state relay
+ if(peer&&Date.now()-lastNet>80){lastNet=Date.now();const packet={type:'state',id:myId,name:$('nick').value,x:player.x,z:player.z,yaw,monster:[monster.position.x,monster.position.z],keys:player.keys,hp:player.hp};if(hostMode){connections.forEach(c=>{try{c.send({type:'world',players:[packet,...Object.values(remote)],monster:packet.monster,keys:player.keys,doorOpen})}catch(e){}})}else if(window.hostConn){try{window.hostConn.send(packet)}catch(e){}}}
+ updateHud();renderer.render(scene,camera)}
+function addRemote(id,p){let g=remotes[id];if(!g){g=new THREE.Group();let b=new THREE.Mesh(new THREE.CapsuleGeometry(.3,.8,3,6),mat(0x315a72));b.position.y=1;g.add(b);scene.add(g);remotes[id]=g}g.position.set(p.x,0,p.z)}
+function removeRemote(id){if(remotes[id]){scene.remove(remotes[id]);delete remotes[id]}}
+function setupHost(){peer=new Peer();peer.on('open',id=>{$('room').textContent='Mã phòng: '+id;$('room').title=id;say('Phòng đã tạo. Chia sẻ mã phòng cho bạn bè.');$('roomcode').value=id;hostMode=true;myId=id;start()});peer.on('connection',c=>{if(connections.length>=9){c.close();return}connections.push(c);c.on('data',d=>{if(d.type==='state'){remote[d.id]=d;addRemote(d.id,d);connections.forEach(other=>{if(other!==c)try{other.send({type:'player',p:d})}catch(e){}})}});c.on('close',()=>{connections=connections.filter(x=>x!==c)})})}
+function setupJoin(code){peer=new Peer();peer.on('open',id=>{myId=id;let c=peer.connect(code);window.hostConn=c;c.on('open',()=>{$('room').textContent='Đã vào phòng';start();say('Đã kết nối phòng!')});c.on('data',d=>{if(d.type==='world'){d.players.forEach(p=>{if(p.id!==myId)addRemote(p.id,p)});if(d.monster){monster.position.set(d.monster[0],0,d.monster[1])}if(d.doorOpen)window.gate.visible=false}});c.on('error',()=>say('Không thể kết nối phòng. Kiểm tra mã và mạng.'))});peer.on('error',e=>say('Lỗi kết nối: '+e.type))}
+init();
+$('offline').onclick=()=>start();$('host').onclick=()=>setupHost();$('join').onclick=()=>{let c=$('roomcode').value.trim();if(c)setupJoin(c);else say('Nhập mã phòng trước.')};
+$('interact').onclick=interact;$('run').onpointerdown=()=>running=true;$('run').onpointerup=()=>running=false;$('run').onpointercancel=()=>running=false;
+let stick=$('stick'),nub=$('nub'),stickOn=false;
+function stickMove(e){let r=stick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,len=Math.hypot(dx,dy),max=42;if(len>max){dx=dx/len*max;dy=dy/len*max}nub.style.transform=`translate(${dx}px,${dy}px)`;move.x=dx/max;move.y=dy/max}
+stick.addEventListener('pointerdown',e=>{stickOn=true;stick.setPointerCapture(e.pointerId);stickMove(e)});stick.addEventListener('pointermove',e=>{if(stickOn)stickMove(e)});function stopStick(){stickOn=false;move.x=move.y=0;nub.style.transform=''}stick.addEventListener('pointerup',stopStick);stick.addEventListener('pointercancel',stopStick);
+let lookOn=false,lastX=0,lastY=0;renderer.domElement.addEventListener('pointerdown',e=>{if(e.clientY<innerHeight-160){lookOn=true;lastX=e.clientX;lastY=e.clientY;renderer.domElement.setPointerCapture(e.pointerId)}});renderer.domElement.addEventListener('pointermove',e=>{if(lookOn){yaw-=(e.clientX-lastX)*.005;pitch=THREE.MathUtils.clamp(pitch-(e.clientY-lastY)*.004,-1.25,1.25);lastX=e.clientX;lastY=e.clientY}});renderer.domElement.addEventListener('pointerup',()=>lookOn=false);renderer.domElement.addEventListener('pointercancel',()=>lookOn=false);
+window.addEventListener('keydown',e=>{if(e.code==='KeyW')move.y=-1;if(e.code==='KeyS')move.y=1;if(e.code==='KeyA')move.x=-1;if(e.code==='KeyD')move.x=1;if(e.code==='ShiftLeft')running=true;if(e.code==='KeyE')interact()});window.addEventListener('keyup',e=>{if(['KeyW','KeyS'].includes(e.code))move.y=0;if(['KeyA','KeyD'].includes(e.code))move.x=0;if(e.code==='ShiftLeft')running=false});
+</script>
+</body></html>
